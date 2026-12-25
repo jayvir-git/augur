@@ -1,6 +1,8 @@
 import csv
 import os
+from datetime import date, datetime, time, timedelta
 from typing import IO, Any, Iterable, Iterator, Sequence, cast, overload
+from isodate import duration_isoformat
 import pandas as pd
 import pyfastx
 import python_calamine as calamine
@@ -326,6 +328,20 @@ def read_csv_with_index_col(filepath_or_buffer, **kwargs):
         return (chunk.set_index(index_col, drop=False) for chunk in result)
 
 
+def _format_spreadsheet_value(value: Any) -> Any:
+    """Convert native spreadsheet temporal values to ISO 8601 strings.
+
+    Matches the serialization in :class:`augur.io.json.JsonEncoder` so
+    spreadsheet metadata produces string dates consistently across all
+    ``augur curate`` subcommands.
+    """
+    if isinstance(value, (date, datetime, time)):
+        return value.isoformat()
+    if isinstance(value, timedelta):
+        return duration_isoformat(value)
+    return value
+
+
 def read_table_to_dict(table, delimiters, duplicate_reporting=DataErrorMethod.ERROR_FIRST, id_column=None):
     """
     Read rows from *table* file and yield each row as a single dict.
@@ -410,9 +426,9 @@ def read_table_to_dict(table, delimiters, duplicate_reporting=DataErrorMethod.ER
                     raise AugurError(error_msg)
 
                 rows = workbook.get_sheet_by_name(sheet.name).to_python(skip_empty_area=True)
-                columns = rows[0]
+                columns = [_format_spreadsheet_value(col) for col in rows[0]]
                 records = (
-                    dict(zip_longest(columns, row[:len(columns)]))
+                    dict(zip_longest(columns, (_format_spreadsheet_value(v) for v in row[:len(columns)])))
                         for row
                          in rows[1:])
 

@@ -1,10 +1,14 @@
 import csv
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+from types import SimpleNamespace
 import pytest
 import shutil
 from io import BytesIO
 
+from augur.curate import format_dates
 from augur.errors import AugurError
-from augur.io.metadata import DEFAULT_ID_COLUMNS, InvalidDelimiter, read_table_to_dict, read_metadata_with_sequences, write_records_to_tsv, Metadata
+from augur.io.metadata import DEFAULT_ID_COLUMNS, InvalidDelimiter, _format_spreadsheet_value, read_table_to_dict, read_metadata_with_sequences, write_records_to_tsv, Metadata
 from augur.types import DataErrorMethod
 
 
@@ -187,6 +191,38 @@ class TestReadMetadataToDict:
         with pytest.raises(AugurError) as e_info:
             list(read_table_to_dict(metadata_with_duplicate, ('\t'), id_column=id_column))
         assert str(e_info.value) == f"The provided id column {id_column!r} does not exist in {metadata_with_duplicate!r}."
+
+    @pytest.mark.parametrize('filename', ['metadata.xls', 'metadata.xlsx', 'metadata.ods'])
+    def test_read_table_to_dict_spreadsheet_native_dates_as_strings(self, filename):
+        data_dir = Path(__file__).resolve().parent.parent / 'functional' / 'curate' / 'data'
+        records = list(read_table_to_dict(str(data_dir / filename), (',', '\t')))
+        assert [r['date'] for r in records] == ['2020-10-01', '2020-10-02', '2020-10-03']
+        assert all(isinstance(r['date'], str) for r in records)
+
+        args = SimpleNamespace(
+            date_fields=['date'],
+            expected_date_formats=None,
+            failure_reporting=DataErrorMethod.ERROR_FIRST,
+            mask_failure=True,
+        )
+        formatted = list(format_dates.run(args, records))
+        assert [r['date'] for r in formatted] == ['2020-10-01', '2020-10-02', '2020-10-03']
+
+    @pytest.mark.parametrize(('value', 'expected'), [
+        (date(2020, 10, 1), '2020-10-01'),
+        (datetime(2020, 10, 1, 14, 30, 0), '2020-10-01T14:30:00'),
+        (time(9, 15, 0), '09:15:00'),
+        (timedelta(days=42), 'P42D'),
+        ('2020-10-01', '2020-10-01'),
+        (2020, 2020),
+        (3.14, 3.14),
+        (True, True),
+        (None, None),
+    ])
+    def test_format_spreadsheet_value(self, value, expected):
+        result = _format_spreadsheet_value(value)
+        assert result == expected
+        assert type(result) is type(expected)
 
 
 @pytest.fixture
